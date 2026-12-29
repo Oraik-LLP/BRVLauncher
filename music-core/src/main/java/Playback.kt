@@ -1,6 +1,7 @@
 package com.oraik.brv
 
 import android.content.*
+import android.app.Activity
 import android.graphics.*
 import android.media.*
 import android.media.session.*
@@ -12,7 +13,7 @@ import com.oraik.vinylz.Rules
 // Session access only. Do not inspect, forward or save notifications.
 class Sessions : NotificationListenerService()
 
-class Playback(val host: Home) {
+class Playback(private val host: Activity, private val prefs: SharedPreferences, private val onChanged: () -> Unit) {
     private val manager = host.getSystemService(MediaSessionManager::class.java)
     private val listener = ComponentName(host, Sessions::class.java)
     var controller: MediaController? = null
@@ -110,7 +111,7 @@ class Playback(val host: Home) {
             key(title) == key(desc?.title?.toString()) && key(artist) == key(desc?.subtitle?.toString()))
         val supplied = if (matched) nativeCover ?: uriImage else null
         val track = title to artist
-        val lookupOn = host.prefs.getBoolean("onlineArtwork", false)
+        val lookupOn = prefs.getBoolean("onlineArtwork", false)
         if (track != lookupTrack || !lookupOn || supplied != null) {
             lookup.cancel()
             lookupTrack = track
@@ -118,12 +119,13 @@ class Playback(val host: Home) {
         }
         displayCover(supplied ?: lookupCover)
         if (supplied == null && lookupOn && lookupCover == null) lookup.request(track.first,track.second) { result ->
-            if (host.prefs.getBoolean("onlineArtwork", false) && track == (title to artist)) {
+            if (prefs.getBoolean("onlineArtwork", false) && track == (title to artist)) {
                 lookupCover = result
                 displayCover(result)
+                onChanged()
             }
         }
-        host.screen.changeSky()
+        onChanged()
     }
 
     private fun displayCover(image: Bitmap?) {
@@ -141,7 +143,6 @@ class Playback(val host: Home) {
             val best = hues.indices.maxBy { hues[it] }
             if (hues[best] < 1f) Color.GRAY else Color.HSVToColor(floatArrayOf(best*18f+9f,.82f,.95f))
         }.getOrNull() }
-        host.screen.changeSky()
     }
     private fun refresh() {
         val all = runCatching { manager.getActiveSessions(listener) }.getOrNull()

@@ -420,7 +420,7 @@ class Dashboard(val home:Home):View(home) {
     private fun playerTap(x:Float,y:Float){
         when{
             y>=300 -> music.press(if(x<184)-1 else if(x>318)1 else 0)
-            x<206 && mode==0 -> page(1)
+            mode==0 -> home.openMusic()
             music.title==null -> home.musicSettings()
             else->page(1)
         }

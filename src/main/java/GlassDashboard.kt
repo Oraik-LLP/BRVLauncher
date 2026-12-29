@@ -415,7 +415,7 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
             shortcut >= 0 -> home.launch(shortcuts[shortcut])
             button >= 0 -> home.music.press(button - 1)
             g.weather.contains(x,y) -> home.city()
-            g.player.contains(x,y) -> dashboard.page(1)
+            g.player.contains(x,y) -> home.openMusic()
             style.showCar && g.car.contains(x,y) -> home.toggle("lights")
             y < 390f && x < 780f -> dashboard.page(2)
         }

@@ -16,7 +16,7 @@ import java.net.URL
 
 class Home : Activity() {
     val prefs by lazy { getSharedPreferences("home",0) }
-    val music by lazy { Playback(this) }
+    val music by lazy { Playback(this, prefs) { screen.changeSky() } }
     val motion by lazy { AudioMotion(this) }
     val clockFonts by lazy { ClockFonts(this) }
     val theme get() = DriveTheme.choices[prefs.getInt("theme",0).coerceIn(DriveTheme.choices.indices)]
@@ -106,7 +106,7 @@ class Home : Activity() {
         if(custom!=null) { open(Intent.makeMainActivity(custom)); return }
         when(i){
             0 -> settings()
-            2 -> screen.page(1)
+            2 -> openMusic()
             4 -> pick()
             else -> {
                 val match=when(i){
@@ -119,6 +119,18 @@ class Home : Activity() {
                 val app=apps.firstOrNull { match.containsMatchIn(it.first) }
                 if(app==null) pick(i) else open(Intent.makeMainActivity(app.second))
             }
+        }
+    }
+    fun openMusic() {
+        val module = Intent(BtMusicModule.ACTION).setPackage(BtMusicModule.PACKAGE)
+            .putExtra(BtMusicModule.THEME, if (glassActive) "glass" else "stock")
+            .putExtra(BtMusicModule.ACCENT, glassPack?.takeIf { glassActive }?.accent(glassStyle.wallpaper) ?: theme.accent)
+        try {
+            startActivity(module)
+        } catch (_: ActivityNotFoundException) {
+            screen.page(1)
+        } catch (_: SecurityException) {
+            screen.page(1)
         }
     }
     fun settings() = panels.settings()

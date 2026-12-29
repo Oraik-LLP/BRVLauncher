@@ -5,6 +5,7 @@
  <queries>
   <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
   <package android:name="com.bt.bc03"/>
+  <package android:name="com.oraik.brv.bt"/>
  </queries>
  <application android:label="BR-V Home" android:icon="@drawable/mark" android:allowBackup="false" android:theme="@style/BrvTheme">
   <activity android:name=".Home" android:exported="true" android:screenOrientation="sensorLandscape" android:launchMode="singleTask" android:windowSoftInputMode="adjustNothing">

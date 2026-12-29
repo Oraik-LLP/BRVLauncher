@@ -1,11 +1,12 @@
 package com.oraik.brv
 
 import android.content.*
+import android.app.Activity
 import android.os.*
 import java.util.concurrent.Executors
 
 /** Nowada's BC03 music interface. Absent on other head units. */
-class FactoryMusic(private val home: Home, private val changed: () -> Unit) {
+class FactoryMusic(private val home: Activity, private val changed: () -> Unit) {
     companion object {
         const val PACKAGE = "com.bt.bc03"
         private const val SERVICE = "com.bt.ACTION_START_SERVICE"
