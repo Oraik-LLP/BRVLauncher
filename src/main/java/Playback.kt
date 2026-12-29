@@ -4,6 +4,7 @@ import android.content.*
 import android.graphics.*
 import android.media.*
 import android.media.session.*
+import android.net.Uri
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import com.oraik.vinylz.Rules
@@ -29,6 +30,12 @@ class Playback(val host: Home) {
         else -> "No active media session"
     }
     val artwork get() = cover
+    val artworkStatus get() = when {
+        cover != null -> "Cover available"
+        useFactory -> "Factory Bluetooth exposes track text here. Try online cover search."
+        !access -> "Enable Android media access to read cover art from media sessions."
+        else -> "The current media session has supplied no cover."
+    }
     val albumTone get() = tint
     val playing get() = if (useFactory) factory.playing else state?.state == PlaybackState.STATE_PLAYING
     val duration get() = if (useFactory) 0L else info?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
@@ -50,7 +57,8 @@ class Playback(val host: Home) {
     private val changes = MediaSessionManager.OnActiveSessionsChangedListener { refresh() }
     private val lookup = ArtworkLookup()
     private val uriExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private var activeUri: String? = null
+    private data class ArtworkSource(val uris: List<Uri>, val title: String?, val artist: String?)
+    private var artworkSource: ArtworkSource? = null
     private var uriImage: Bitmap? = null
     private var nativeCover: Bitmap? = null
     private var lookupTrack: Pair<String?, String?>? = null
@@ -59,27 +67,41 @@ class Playback(val host: Home) {
         info = m
         nativeCover = m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: m?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
             ?: m?.description?.iconBitmap
-        val uri = m?.description?.iconUri?.takeIf { it.scheme == "content" }?.toString()
-        if (uri != activeUri) {
-            activeUri = uri
+        val uris = listOfNotNull(
+            m?.description?.iconUri,
+            m?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)?.let(Uri::parse),
+            m?.getString(MediaMetadata.METADATA_KEY_ART_URI)?.let(Uri::parse),
+            m?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)?.let(Uri::parse)
+        ).filter { it.scheme == "content" }.distinct()
+        val source = if (nativeCover == null && uris.isNotEmpty()) {
+            ArtworkSource(uris, m?.description?.title?.toString(), m?.description?.subtitle?.toString())
+        } else null
+        if (source != artworkSource) {
+            artworkSource = source
             uriImage = null
-            if (uri != null && nativeCover == null) uriExecutor.execute {
-                val bitmap = runCatching {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(host.contentResolver, android.net.Uri.parse(uri))) { d, info, _ ->
-                        val size = info.size
-                        val ratio = minOf(1f,400f/maxOf(size.width,size.height))
-                        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        d.setTargetSize(maxOf(1,(size.width*ratio).toInt()),maxOf(1,(size.height*ratio).toInt()))
-                    }
-                }.getOrNull()
+            if (source != null) uriExecutor.execute {
+                val bitmap = source.uris.firstNotNullOfOrNull { uri -> loadCover(uri) }
                 host.runOnUiThread {
-                    if (!host.isDestroyed && activeUri == uri) { uriImage = bitmap; syncArtwork() }
+                    if (!host.isDestroyed && artworkSource === source) {
+                        uriImage = bitmap
+                        syncArtwork()
+                    }
                 }
             }
         }
         syncArtwork()
     }
+
+    private fun loadCover(uri: Uri): Bitmap? = runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(host.contentResolver, uri)) { decoder, info, _ ->
+            val size = info.size
+            val ratio = minOf(1f, 400f / maxOf(size.width, size.height))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetSize(maxOf(1, (size.width * ratio).toInt()), maxOf(1, (size.height * ratio).toInt()))
+        }
+    }.getOrNull()
 
     fun syncArtwork() {
         fun key(text: String?) = text?.substringBefore(',')?.trim()?.lowercase(java.util.Locale.ROOT)

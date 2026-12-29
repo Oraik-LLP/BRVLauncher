@@ -32,6 +32,10 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
     private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shape = Path()
     private val crop = RectF()
+    private val carBounds = RectF()
+    private val carArtwork by lazy {
+        home.assets.open("glass-brv.webp").use { BitmapFactory.decodeStream(it) }
+    }
     private val clockBounds = Rect()
     private val screen = RectF(0f, 0f, 1200f, 675f)
     private val layouts = mapOf(GlassLayout.CONDENSED to GlassGeometry(false), GlassLayout.SERIF to GlassGeometry(true))
@@ -39,6 +43,7 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
     private val serif = Typeface.create("serif", Typeface.NORMAL)
     private val date = SimpleDateFormat("EEE, d MMM", Locale.getDefault())
     private val shortcuts = intArrayOf(0, 1, 3, 5, 4)
+    private val headlightX = floatArrayOf(.67f, .94f)
     private val white = 0xfffbf9fc.toInt()
     private val secondary = 0xffdae1ed.toInt()
     private val veil = LinearGradient(0f, 0f, 0f, 675f, intArrayOf(0x44071020, 0x0b071020, 0x99070c13.toInt()),
@@ -51,11 +56,14 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
     private var timeBucket = Long.MIN_VALUE
     private var timeText = ""
     private var dateText = ""
+    private val localClock = Calendar.getInstance()
+    private var localHour = 0
+    private var skyTint: Int? = null
+    private var skyWash: LinearGradient? = null
 
     fun draw(canvas: Canvas, width: Int, height: Int, pack: ThemePack, style: GlassStyle,
              preview: Boolean = false, wallpaperPreview: Bitmap? = null) {
         val g = layouts.getValue(style.layout)
-        val accent = pack.accent(style.wallpaper)
         val now = System.currentTimeMillis()
         if (timeBucket != now / 60_000) {
             timeBucket = now / 60_000
@@ -66,12 +74,20 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
             date.timeZone = timezone
             period.timeZone = timezone
             val instant = Date(now)
+            localClock.timeZone = timezone
+            localClock.timeInMillis = now
+            localHour = localClock.get(Calendar.HOUR_OF_DAY)
             timeText = format.format(instant)
             dateText = date.format(instant) + if (is24Hour) "" else "  ·  "+period.format(instant)
         }
-        val original = style.wallpaper == -1
+        val wallpaper = style.wallpaperMode.scene(style.wallpaper, localHour)
+        val albumTone = home.music.albumTone.takeIf {
+            style.wallpaperMode == GlassWallpaperMode.ALBUM && home.music.playing
+        }
+        val accent = albumTone ?: pack.accent(wallpaper)
+        val original = wallpaper == -1
         val custom = if (original) dashboard.photo else null
-        val background = custom ?: if (original) currentScene() else wallpaperPreview ?: pack.wallpaper(style.wallpaper)
+        val background = custom ?: if (original) currentScene() else wallpaperPreview ?: pack.wallpaper(wallpaper)
         canvas.save()
         if (preview) {
             val scale = min(width / 1200f, height / 675f)
@@ -91,19 +107,21 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
         ink.shader = veil
         canvas.drawRect(screen, ink)
         ink.shader = null
+        if (albumTone != null) drawAlbumSky(canvas, albumTone)
         prepareClock(style)
         val clockTop = g.clockY + clockBounds.top
         val clockBottom = g.clockY + clockBounds.bottom
         val mask = if (custom != null && style.depth) dashboard.front else null
         val coversDigits = mask != null && blocksClock(mask, g, clockTop, clockBottom)
         val carOverlap = clockBottom - g.car.top
-        val behind = style.depth && if (custom != null) mask != null && !coversDigits
-            else carOverlap < (clockBottom - clockTop) * .23f
+        val carKeepsClockReadable = !style.showCar || carOverlap < (clockBottom - clockTop) * .23f
+        val behind = style.depth && carKeepsClockReadable && !coversDigits
         if (behind) drawClock(canvas, g, style, accent)
-        if (custom == null) drawCar(canvas, g) else if (mask != null) {
+        if (mask != null) {
             paint(white)
             canvas.drawBitmap(mask, null, crop, ink)
         }
+        if (style.showCar) drawCar(canvas, g)
         if (!behind) drawClock(canvas, g, style, accent)
         text(canvas, dateText, g.clockX + 4, if (style.layout == GlassLayout.SERIF) 94f else 96f,
             23f, white)
@@ -120,6 +138,20 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
             else -> chosen
         }
         return dashboard.scenes.getOrNull(scene - 1) ?: dashboard.sky
+    }
+
+    private fun drawAlbumSky(canvas: Canvas, color: Int) {
+        if (skyTint != color) {
+            skyTint = color
+            val rgb = color and 0x00ffffff
+            skyWash = LinearGradient(0f, 0f, 0f, 350f,
+                intArrayOf(rgb or 0x78000000, rgb or 0x40000000, rgb),
+                floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
+        }
+        paint(white)
+        ink.shader = skyWash
+        canvas.drawRect(0f, 0f, screen.right, 350f, ink)
+        ink.shader = null
     }
 
     private fun paint(color: Int) {
@@ -175,16 +207,21 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
     }
 
     private fun drawCar(c: Canvas, g: GlassGeometry) {
-        val bitmap = dashboard.car ?: return
-        val b = g.car
+        val bitmap = carArtwork ?: return
+        val slot = g.car
+        val scale = min(slot.width() / bitmap.width, slot.height() / bitmap.height)
+        val halfWidth = bitmap.width * scale / 2f
+        val b = carBounds
+        b.set(slot.centerX() - halfWidth, slot.bottom - bitmap.height * scale,
+            slot.centerX() + halfWidth, slot.bottom)
         paint(0x80050912.toInt())
         c.drawOval(b.left + b.width() * .075f, b.bottom - 32f, b.right - 12f, b.bottom - 2f, ink)
         paint(white)
         c.drawBitmap(bitmap, null, b, ink)
         if (home.prefs.getBoolean("lights", false)) {
-            for (x in floatArrayOf(.68f, .925f)) {
+            for (x in headlightX) {
                 c.save()
-                c.translate(b.left + b.width() * x, b.top + b.height() * .465f)
+                c.translate(b.left + b.width() * x, b.top + b.height() * .485f)
                 ink.shader = lamp
                 c.drawCircle(0f, 0f, 36f, ink)
                 c.restore()
@@ -379,9 +416,7 @@ class GlassDashboard(private val home: Home, private val dashboard: Dashboard) {
             button >= 0 -> home.music.press(button - 1)
             g.weather.contains(x,y) -> home.city()
             g.player.contains(x,y) -> dashboard.page(1)
-            g.car.contains(x,y) -> {
-                if (style.wallpaper != -1 || dashboard.photo == null) home.toggle("lights") else home.editGlass()
-            }
+            style.showCar && g.car.contains(x,y) -> home.toggle("lights")
             y < 390f && x < 780f -> dashboard.page(2)
         }
     }

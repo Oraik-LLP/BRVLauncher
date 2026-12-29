@@ -224,11 +224,24 @@ class Panels(private val home: Home) {
             layout.spacer(8)
         }
         val wallpaper = pack.wallpapers.getOrNull(draft.wallpaper) ?: "Current wallpaper"
-        layout.addView(button(wallpaper) { glassWallpapers(pack,draft) })
+        if (draft.wallpaperMode != GlassWallpaperMode.TIME) {
+            layout.addView(button(wallpaper) { glassWallpapers(pack,draft) })
+            layout.spacer(8)
+        }
+        layout.addView(button(draft.wallpaperMode.label) {
+            val modes = GlassWallpaperMode.entries
+            home.menu("Wallpaper mode", modes.map { it.label }) {
+                glass(draft.copy(wallpaperMode = modes[it]))
+            }
+        })
         root.addView(layout)
         root.spacer(8)
         val actions = row()
         actions.addView(button(if (draft.depth) "Depth on" else "Depth off") { glass(draft.copy(depth=!draft.depth)) })
+        actions.spacer(8)
+        actions.addView(button(if (draft.showCar) "Car on" else "Car off") {
+            glass(draft.copy(showCar = !draft.showCar))
+        })
         actions.spacer(8)
         actions.addView(button("Clock "+draft.clockSize+"%") {
             val values = listOf(80,90,100,110)
@@ -328,6 +341,7 @@ class Panels(private val home: Home) {
             home.music.syncArtwork()
             musicSettings()
         })
+        body.addView(text(home.music.artworkStatus, 14f, muted).apply { setPadding(dp(12),dp(8),dp(12),0) })
         body.spacer(8)
         val styles = listOf("Off","Spectrum bars","Bass ribbon","Playback pulse")
         body.addView(card("Visualizer",styles[home.prefs.getInt("visualizer",0).coerceIn(styles.indices)]) {

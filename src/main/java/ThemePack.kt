@@ -18,18 +18,36 @@ enum class GlassLayout(val label: String) {
     CONDENSED("Condensed"), SERIF("Editorial Serif")
 }
 
+enum class GlassWallpaperMode(val label: String) {
+    FIXED("Fixed"), TIME("Time of day"), ALBUM("Album colours");
+
+    fun scene(selected: Int, hour: Int): Int = if (this == TIME) {
+        when (hour) {
+            in 5..8 -> 1
+            in 9..16 -> 0
+            in 17..19 -> 2
+            else -> 3
+        }
+    } else selected
+}
+
 data class GlassStyle(
     val layout: GlassLayout = GlassLayout.CONDENSED,
     val wallpaper: Int = 0,
     val depth: Boolean = true,
-    val clockSize: Int = 100
+    val clockSize: Int = 100,
+    val showCar: Boolean = true,
+    val wallpaperMode: GlassWallpaperMode = GlassWallpaperMode.FIXED
 ) {
     companion object {
         fun read(prefs: SharedPreferences) = GlassStyle(
             if (prefs.getBoolean("glassSerif", false)) GlassLayout.SERIF else GlassLayout.CONDENSED,
             prefs.getInt("glassWallpaper", 0).coerceIn(-1, 3),
             prefs.getBoolean("glassDepth", true),
-            prefs.getInt("glassClockSize", 100).coerceIn(80, 110)
+            prefs.getInt("glassClockSize", 100).coerceIn(80, 110),
+            prefs.getBoolean("glassShowCar", true),
+            GlassWallpaperMode.entries.firstOrNull { it.name == prefs.getString("glassWallpaperMode", null) }
+                ?: GlassWallpaperMode.FIXED
         )
     }
 }

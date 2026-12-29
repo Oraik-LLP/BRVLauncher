@@ -163,7 +163,9 @@ class Home : Activity() {
             .putBoolean("glassSerif", style.layout == GlassLayout.SERIF)
             .putInt("glassWallpaper", style.wallpaper)
             .putBoolean("glassDepth", style.depth)
-            .putInt("glassClockSize", style.clockSize).apply()
+            .putInt("glassClockSize", style.clockSize)
+            .putBoolean("glassShowCar", style.showCar)
+            .putString("glassWallpaperMode", style.wallpaperMode.name).apply()
         screen.page(0)
     }
 
