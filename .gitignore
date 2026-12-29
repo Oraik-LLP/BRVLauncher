@@ -1,0 +1,15 @@
+build/
+.gradle/
+.android/
+.kotlin/
+local.properties
+*.log
+*.jks
+
+README.md
+/*.png
+/*.apk
+*.keystore
+*.keystore.lock
+.wrangler/
+node_modules/
