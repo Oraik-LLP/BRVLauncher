@@ -1,0 +1,10 @@
+<resources>
+    <style name="BrvTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FFA69B</item>
+        <item name="android:windowBackground">#131117</item>
+        <item name="android:colorBackground">#24212A</item>
+        <item name="android:navigationBarColor">#131117</item>
+        <item name="android:statusBarColor">#131117</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

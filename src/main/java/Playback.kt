@@ -17,9 +17,22 @@ class Playback(val host: Home) {
     var controller: MediaController? = null
     var info: MediaMetadata? = null
     var state: PlaybackState? = null
-    val playing get() = state?.state == PlaybackState.STATE_PLAYING
-    val duration get() = info?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-    val position get() = state?.let {
+    val factory = FactoryMusic(host) { syncArtwork() }
+    private val useFactory get() = factory.available && (factory.playing || (factory.title != null && state?.state != PlaybackState.STATE_PLAYING))
+    val title get() = if (useFactory) factory.title else info?.description?.title?.toString()
+    val artist get() = if (useFactory) factory.artist else info?.description?.subtitle?.toString()
+    val source get() = when {
+        useFactory -> "Factory BT Music"
+        controller != null -> "Android media session"
+        factory.available -> "Waiting for factory Bluetooth"
+        !access -> "Music access is off"
+        else -> "No active media session"
+    }
+    val artwork get() = cover
+    val albumTone get() = tint
+    val playing get() = if (useFactory) factory.playing else state?.state == PlaybackState.STATE_PLAYING
+    val duration get() = if (useFactory) 0L else info?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+    val position get() = if (useFactory) -1L else state?.let {
         if (it.position < 0) -1L else Rules.position(it.position,it.lastPositionUpdateTime,
             SystemClock.elapsedRealtime(),it.playbackSpeed,playing,duration)
     } ?: -1L
@@ -30,14 +43,69 @@ class Playback(val host: Home) {
         override fun onMetadataChanged(metadata: MediaMetadata?) = update(metadata)
         override fun onPlaybackStateChanged(value: PlaybackState?) {
             state = value
-            host.screen.invalidate()
+            syncArtwork()
         }
         override fun onSessionDestroyed() = refresh()
     }
     private val changes = MediaSessionManager.OnActiveSessionsChangedListener { refresh() }
+    private val lookup = ArtworkLookup()
+    private val uriExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var activeUri: String? = null
+    private var uriImage: Bitmap? = null
+    private var nativeCover: Bitmap? = null
+    private var lookupTrack: Pair<String?, String?>? = null
+    private var lookupCover: Bitmap? = null
     private fun update(m: MediaMetadata?) {
         info = m
-        val image = m?.description?.iconBitmap
+        nativeCover = m?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: m?.description?.iconBitmap
+        val uri = m?.description?.iconUri?.takeIf { it.scheme == "content" }?.toString()
+        if (uri != activeUri) {
+            activeUri = uri
+            uriImage = null
+            if (uri != null && nativeCover == null) uriExecutor.execute {
+                val bitmap = runCatching {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(host.contentResolver, android.net.Uri.parse(uri))) { d, info, _ ->
+                        val size = info.size
+                        val ratio = minOf(1f,400f/maxOf(size.width,size.height))
+                        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        d.setTargetSize(maxOf(1,(size.width*ratio).toInt()),maxOf(1,(size.height*ratio).toInt()))
+                    }
+                }.getOrNull()
+                host.runOnUiThread {
+                    if (!host.isDestroyed && activeUri == uri) { uriImage = bitmap; syncArtwork() }
+                }
+            }
+        }
+        syncArtwork()
+    }
+
+    fun syncArtwork() {
+        fun key(text: String?) = text?.substringBefore(',')?.trim()?.lowercase(java.util.Locale.ROOT)
+        val desc = info?.description
+        val matched = !useFactory || (title != null && artist != null &&
+            key(title) == key(desc?.title?.toString()) && key(artist) == key(desc?.subtitle?.toString()))
+        val supplied = if (matched) nativeCover ?: uriImage else null
+        val track = title to artist
+        val lookupOn = host.prefs.getBoolean("onlineArtwork", false)
+        if (track != lookupTrack || !lookupOn || supplied != null) {
+            lookup.cancel()
+            lookupTrack = track
+            lookupCover = null
+        }
+        displayCover(supplied ?: lookupCover)
+        if (supplied == null && lookupOn && lookupCover == null) lookup.request(track.first,track.second) { result ->
+            if (host.prefs.getBoolean("onlineArtwork", false) && track == (title to artist)) {
+                lookupCover = result
+                displayCover(result)
+            }
+        }
+        host.screen.changeSky()
+    }
+
+    private fun displayCover(image: Bitmap?) {
+        if (cover === image) return
         cover = image
         tint = image?.let { runCatching {
             val pixels = Bitmap.createScaledBitmap(it,16,16,true)
@@ -64,14 +132,23 @@ class Playback(val host: Home) {
         update(next?.metadata)
     }
     fun start() {
+        factory.start()
         runCatching { manager.addOnActiveSessionsChangedListener(changes,listener) }
         refresh()
     }
     fun stop() {
+        factory.stop()
+        lookup.cancel()
         manager.removeOnActiveSessionsChangedListener(changes)
         controller?.unregisterCallback(events)
     }
+    fun close() { factory.close(); lookup.close(); uriExecutor.shutdownNow() }
+    fun retry() {
+        refresh()
+        factory.requestTrack()
+    }
     fun press(which: Int) {
+        if ((useFactory || controller == null) && factory.press(which)) return
         val transport = controller?.transportControls
         if (transport == null) {
             val audio = host.getSystemService(AudioManager::class.java)

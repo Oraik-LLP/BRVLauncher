@@ -17,9 +17,34 @@ import java.net.URL
 class Home : Activity() {
     val prefs by lazy { getSharedPreferences("home",0) }
     val music by lazy { Playback(this) }
+    val motion by lazy { AudioMotion(this) }
+    val clockFonts by lazy { ClockFonts(this) }
+    val theme get() = DriveTheme.choices[prefs.getInt("theme",0).coerceIn(DriveTheme.choices.indices)]
+    private val packStore by lazy { ThemePackStore(this) }
+    var glassPack: ThemePack? = null
+        private set
+    val glassActive get() = glassPack != null && prefs.getBoolean("glassActive",false)
+    var glassStyle = GlassStyle()
+        private set
+    private var importingTheme = false
     lateinit var screen: Dashboard
-    val defaults = listOf("Settings","Maps","Music","Radio","All Apps","ZLink5","BT Music")
-    private var apps = listOf<Pair<String,ComponentName>>()
+    lateinit var root: FrameLayout
+    private val panels by lazy { Panels(this) }
+    val defaults = listOf("Settings","Maps","Music","Radio","All Apps","ZLink5","BT Music","Car settings")
+    var apps = listOf<Pair<String,ComponentName>>()
+        private set
+    private var savingWallpaper = false
+    private val iconWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val iconCache = android.util.LruCache<ComponentName, android.graphics.drawable.Drawable.ConstantState>(96)
+    fun loadAppIcon(component: ComponentName, view: ImageView) {
+        val cached = iconCache.get(component)
+        if (cached != null) { view.setImageDrawable(cached.newDrawable(resources)); return }
+        iconWorker.execute {
+            val drawable = runCatching { packageManager.getActivityIcon(component) }.getOrNull()
+            drawable?.constantState?.let { iconCache.put(component,it) }
+            runOnUiThread { if (!isDestroyed && view.isAttachedToWindow) view.setImageDrawable(drawable) }
+        }
+    }
     fun label(i:Int) = prefs.getString("label$i",defaults[i])!!
     fun toast(s:String) = Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
     fun open(intent:Intent) {
@@ -27,9 +52,17 @@ class Home : Activity() {
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        glassPack = packStore.load()
+        if (glassPack == null && prefs.getBoolean("glassActive",false)) {
+            prefs.edit().remove("glassActive").apply()
+        }
+        glassStyle = GlassStyle.read(prefs)
         screen = Dashboard(this)
-        setContentView(screen)
+        root = FrameLayout(this)
+        root.addView(screen, FrameLayout.LayoutParams(-1,-1))
+        setContentView(root)
         loadScene()
+        receiveImage(intent)
     }
     override fun onWindowFocusChanged(hasFocus:Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -40,33 +73,33 @@ class Home : Activity() {
         music.start()
         screen.start()
         weather()
+        refreshApps()
+    }
+    fun refreshApps(after: () -> Unit = {}) {
         thread {
             val entries = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
                 .filter { it.activityInfo.packageName != packageName }
                 .map { it.loadLabel(packageManager).toString() to ComponentName(it.activityInfo.packageName,it.activityInfo.name) }
+                .distinctBy { it.first.lowercase() to it.second.packageName }
                 .sortedBy { it.first.lowercase() }
-            runOnUiThread { apps = entries }
+            runOnUiThread {
+                if (!isDestroyed) { apps = entries; after() }
+            }
         }
     }
-    override fun onStop(){ screen.stop(); music.stop(); super.onStop() }
-    override fun onNewIntent(intent:Intent){ super.onNewIntent(intent); screen.page(0) }
+    override fun onStop(){ screen.stop(); motion.stop(); music.stop(); super.onStop() }
+    override fun onDestroy() { iconWorker.shutdownNow(); music.close(); super.onDestroy() }
+    override fun onNewIntent(intent:Intent){ super.onNewIntent(intent); panels.close(); screen.page(0); receiveImage(intent) }
     @Deprecated("Home")
-    override fun onBackPressed(){ screen.page(0) }
+    override fun onBackPressed(){ if (!panels.goBack()) screen.page(0) }
     fun menu(title:String,items:List<String>,action:(Int)->Unit) {
         AlertDialog.Builder(this).setTitle(title).setItems(items.toTypedArray()){_,i->action(i)}
             .setNegativeButton("Close",null).show()
     }
-    fun pick(slot:Int=-1) {
-        val entries=apps
-        val options=entries.map{it.first}
-        menu(if(slot<0)"All Apps" else "Choose shortcut", if(slot<0) options else listOf("Restore "+defaults[slot])+options) { n->
-            if(slot<0) open(Intent.makeMainActivity(entries[n].second))
-            else {
-                val item=entries.getOrNull(n-1)
-                prefs.edit().putString("slot$slot",item?.second?.flattenToString()).putString("label$slot",item?.first).apply()
-                screen.invalidate()
-            }
-        }
+    fun pick(slot:Int=-1) = panels.apps(slot)
+    fun assign(slot:Int, item:Pair<String,ComponentName>?) {
+        prefs.edit().putString("slot$slot",item?.second?.flattenToString()).putString("label$slot",item?.first).apply()
+        screen.invalidate()
     }
     fun launch(i:Int) {
         val custom=prefs.getString("slot$i",null)?.let { ComponentName.unflattenFromString(it) }
@@ -80,65 +113,159 @@ class Home : Activity() {
                     1 -> Regex("maps|waze",RegexOption.IGNORE_CASE)
                     3 -> Regex("radio|^fm$",RegexOption.IGNORE_CASE)
                     5 -> Regex("zlink|tlink",RegexOption.IGNORE_CASE)
-                    else -> Regex("bluetooth|bt music|btmusic",RegexOption.IGNORE_CASE)
+                    6 -> Regex("bt\\s*music|bluetooth\\s*(music|audio)",RegexOption.IGNORE_CASE)
+                    else -> Regex("^(car|vehicle)\\s*settings?$",RegexOption.IGNORE_CASE)
                 }
                 val app=apps.firstOrNull { match.containsMatchIn(it.first) }
                 if(app==null) pick(i) else open(Intent.makeMainActivity(app.second))
             }
         }
     }
-    fun settings() {
-        menu("BR-V Home",listOf("Wallpaper & depth","Dock shortcuts","Music access • Android media sessions",
-            "Factory Bluetooth player","Weather location","System settings","Default home app","Bluetooth settings")){ i->
-            when(i){
-                0-> wallpaperMenu()
-                1->menu("Choose a position",listOf("Left • "+label(0),label(1),label(2),label(3),"ZLink5 shortcut","Bluetooth player")) {
-                    pick(if(it<4)it else it+1)
-                }
-                2-> open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                3-> launch(6)
-                4-> city()
-                5-> open(Intent(Settings.ACTION_SETTINGS))
-                6-> open(Intent(Settings.ACTION_HOME_SETTINGS))
-                7-> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    fun settings() = panels.settings()
+    fun wallpaper() = panels.wallpaper()
+    fun editGlass() = panels.glass()
+    fun importTheme() {
+        if (importingTheme) return
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), THEME_PICKER)
+        } catch (_: ActivityNotFoundException) {
+            toast("No file picker installed")
+        }
+    }
+
+    private fun installTheme(uri: Uri) {
+        if (importingTheme || uri.scheme != "content") return
+        importingTheme = true
+        toast("Importing theme…")
+        thread {
+            val result = runCatching {
+                requireNotNull(contentResolver.openInputStream(uri)).use(packStore::install)
             }
+            runOnUiThread {
+                importingTheme = false
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                result.onSuccess {
+                    glassPack = it
+                    screen.invalidate()
+                    panels.themes()
+                    toast("BR-V Glass installed")
+                }.onFailure { toast("Could not import a compatible BR-V Glass theme file") }
+            }
+        }
+    }
+
+    fun activateGlass(style: GlassStyle) {
+        if (glassPack == null) return
+        glassStyle = style
+        prefs.edit().putBoolean("glassActive", true)
+            .putBoolean("glassSerif", style.layout == GlassLayout.SERIF)
+            .putInt("glassWallpaper", style.wallpaper)
+            .putBoolean("glassDepth", style.depth)
+            .putInt("glassClockSize", style.clockSize).apply()
+        screen.page(0)
+    }
+
+    fun removeGlass(): Boolean {
+        if (importingTheme) return false
+        return runCatching { packStore.remove() }.onSuccess {
+            prefs.edit().remove("glassActive").apply()
+            glassPack = null
+            screen.page(0)
+        }.isSuccess
+    }
+    fun musicSettings() = panels.musicSettings()
+    fun selectVisual(style: Int) {
+        prefs.edit().putInt("visualizer",style).apply()
+        if (style in 1..2 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),81)
         }
     }
     fun toggle(key:String,initial:Boolean=false) {
         prefs.edit().putBoolean(key,!prefs.getBoolean(key,initial)).apply()
         screen.changeSky()
     }
-    private fun wallpaperMenu(){
-        menu("Wallpaper & depth",listOf("BR-V • Automatic sky","BR-V • 20 sky colors","Import from Gallery or Files",
-            if(prefs.getBoolean("depth",true))"☑ Depth effect" else "☐ Depth effect","Adjust clock height")){
-            when(it){
-                0-> scene(-1)
-                1-> menu("Sky palette",listOf("Scarlet","Ember","Apricot","Honey","Lime","Fern","Jade","Mint","Lagoon","Cyan","Ice","Azure","Cobalt","Midnight","Violet","Iris","Orchid","Berry","Rose","Ruby")){ n->scene(n) }
-                2->startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),42)
-                3->toggle("depth",true)
-                4->menu("Clock height",listOf("High","Standard","Low")){ n->prefs.edit().putInt("height",n-1).apply();screen.invalidate()}
-            }
+    fun importWallpaper() {
+        openPicker()
+    }
+    @Suppress("DEPRECATION")
+    private fun openPicker() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),42)
+        } catch (_: ActivityNotFoundException) { toast("No image picker installed") }
+    }
+    @Suppress("DEPRECATION")
+    private fun receiveImage(intent: Intent) {
+        if (intent.action == Intent.ACTION_SEND) {
+            val image = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (image != null && image.scheme == "content") decodeWallpaper(image)
         }
     }
-    private fun scene(n:Int){
-        prefs.edit().putBoolean("custom",false).putInt("palette",n).apply()
-        screen.photo=null; screen.front=null;screen.changeSky()
+
+    fun applyWallpaper(draft: WallpaperDraft) {
+        if (savingWallpaper) return
+        savingWallpaper = true
+        val old = prefs.getString("imageKey",null)
+        val key = java.util.UUID.randomUUID().toString()
+        val photo = draft.photo
+        val foreground = draft.foreground
+        val saved = draft.copy()
+        thread {
+            val result = runCatching {
+                fun save(img:Bitmap, suffix:String) {
+                    File(filesDir,"$key-$suffix.png").outputStream().use { check(img.compress(Bitmap.CompressFormat.PNG,100,it)) }
+                }
+                if (photo != null) {
+                    save(photo,"photo")
+                    if (foreground != null) save(foreground,"front")
+                }
+                check(prefs.edit().putString("imageKey",if(photo != null)key else null)
+                    .putBoolean("custom",photo != null).putBoolean("depth",saved.depth)
+                    .putInt("palette",saved.palette).putInt("zoom",saved.zoom).putInt("panX",saved.panX)
+                    .putInt("panY",saved.panY).putInt("clockY",saved.clockY).putInt("clockSize",saved.clockSize)
+                    .putInt("clockFont",saved.font).putInt("clockFinish",saved.clockFinish).putInt("scene",saved.scene).commit())
+                if (old != null && old != key) {
+                    File(filesDir,"$old-photo.png").delete()
+                    File(filesDir,"$old-front.png").delete()
+                }
+            }
+            runOnUiThread {
+                savingWallpaper = false
+                if (isDestroyed) return@runOnUiThread
+                if (result.isSuccess) {
+                    screen.photo=photo
+                    screen.front=foreground
+                    screen.changeSky()
+                    panels.close()
+                } else toast("Could not save wallpaper")
+            }
+        }
     }
     private fun loadScene(){
         thread {
             fun asset(name:String)=assets.open(name).use { BitmapFactory.decodeStream(it) }
             val back=asset("sky.png")
             val auto=asset("car.png")
-            val photo=if(prefs.getBoolean("custom",false)) BitmapFactory.decodeFile(File(filesDir,"photo.png").path) else null
-            val fg=photo?.let { BitmapFactory.decodeFile(File(filesDir,"front.png").path) }
+            val prefix=prefs.getString("imageKey",null)?.let { "$it-" }.orEmpty()
+            val photo=if(prefs.getBoolean("custom",false)) BitmapFactory.decodeFile(File(filesDir,"${prefix}photo.png").path) else null
+            val fg=photo?.let { BitmapFactory.decodeFile(File(filesDir,"${prefix}front.png").path) }
             runOnUiThread {screen.sky=back;screen.car=auto;screen.photo=photo;screen.front=fg;screen.changeSky()}
+            val scenes = (1..3).map { index -> runCatching { asset("scene-$index.webp") }.getOrNull() }
+            runOnUiThread { if (!isDestroyed) { screen.scenes=scenes; screen.invalidate() } }
         }
     }
     @Deprecated("Gallery")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         val uri=data?.data?:return
-        if(requestCode!=42 || resultCode!=RESULT_OK)return
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            42 -> decodeWallpaper(uri)
+            THEME_PICKER -> installTheme(uri)
+        }
+    }
+    private fun decodeWallpaper(uri: Uri) {
         toast("Preparing wallpaper…")
         thread {
             runCatching {
@@ -158,34 +285,12 @@ class Home : Activity() {
                 }
                 runOnUiThread {
                     if(isDestroyed || isFinishing)return@runOnUiThread
-                    val previous=screen.photo; val old=screen.front
-                    screen.photo=photo;screen.front=fg;screen.changeSky()
-                    fun undo(){screen.photo=previous;screen.front=old;screen.changeSky()}
-                    val box=CheckBox(this).apply {
-                        text=if(fg==null)"No clear subject • flat wallpaper" else "Depth effect"
-                        isEnabled=fg!=null;isChecked=fg!=null
-                        setOnCheckedChangeListener {_,on->screen.front=if(on)fg else null; screen.invalidate()}
-                    }
-                    val dialog=AlertDialog.Builder(this).setView(box).setNegativeButton("Cancel"){_,_->undo()}
-                        .setOnCancelListener{undo()}.setPositiveButton("Apply"){_,_->
-                            val depth=box.isChecked
-                            screen.front=fg
-                            prefs.edit().putBoolean("depth",depth).apply()
-                            thread {
-                                runCatching {
-                                    fun save(img:Bitmap,file:String) = File(filesDir,file).outputStream().use { check(img.compress(Bitmap.CompressFormat.PNG,100,it)) }
-                                    save(photo,"photo.png")
-                                    if(fg!=null)save(fg,"front.png") else File(filesDir,"front.png").delete()
-                                    prefs.edit().putBoolean("custom",true).apply()
-                                }.onFailure {runOnUiThread { toast("Could not save wallpaper") }}
-                            }
-                        }.show()
-                    dialog.window?.apply {setGravity(Gravity.RIGHT);setDimAmount(0f);setLayout((screen.width*.42).toInt(),-2)}
+                    panels.wallpaper(photo,fg,imported=true)
                 }
             }.onFailure {runOnUiThread {toast("Could not read image")}}
         }
     }
-    private fun city(){
+    fun city(){
         val input=EditText(this).apply{hint="City";setText(prefs.getString("city",""));setSingleLine()}
         AlertDialog.Builder(this).setTitle("Weather via Open-Meteo").setMessage("Enter a city for hourly updates. Leave blank to use only local time.")
             .setView(input).setPositiveButton("Save"){_,_->
@@ -212,5 +317,9 @@ class Home : Activity() {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val THEME_PICKER = 43
     }
 }
