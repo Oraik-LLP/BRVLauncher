@@ -18,6 +18,16 @@ public class Home extends Activity implements LocationListener {
     Scene scene;
     Dialog dialog;
     Panels panels;
+    boolean pendingIntro;
+    private final BroadcastReceiver powerEvents=new BroadcastReceiver(){
+        public void onReceive(Context context,Intent intent){
+            if(Intent.ACTION_SCREEN_OFF.equals(intent.getAction()))pendingIntro=true;
+        }
+    };
+    protected void onDestroy(){
+        unregisterReceiver(powerEvents);
+        super.onDestroy();
+    }
     int mode=-1;
     String speed="—";
     long lastFix,attempt;
@@ -29,6 +39,7 @@ public class Home extends Activity implements LocationListener {
         "radio|收音机","zlink|tlink|carlink","equalizer|dsp|sound effect|^eq$"};
     public void onCreate(Bundle b){
         super.onCreate(b);
+        registerReceiver(powerEvents,new IntentFilter(Intent.ACTION_SCREEN_OFF));
         prefs=getSharedPreferences("one",0);
         root=new FrameLayout(this);
         setContentView(root);
@@ -42,6 +53,10 @@ public class Home extends Activity implements LocationListener {
     }
     public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
+        if(focus && pendingIntro && scene.image!=null){
+            pendingIntro=false;
+            scene.lightUp();
+        }
         if(focus)getWindow().getDecorView().setSystemUiVisibility(5894);
     }
     protected void onNewIntent(Intent intent){
@@ -127,7 +142,7 @@ public class Home extends Activity implements LocationListener {
     }
     void settings(){panels.settings();}
     void lighting(){
-        menu("Lighting",new String[]{"Automatic · 06–18","Day","Night","VTEC"},choice->{
+        menu("Lighting",new String[]{"Automatic · Day 06–18, night 18–06","Day","Night","VTEC · manual"},choice->{
             prefs.edit().putInt("mode",choice-1).apply();
             root.removeCallbacks(tick);
             tick.run();
@@ -168,7 +183,19 @@ public class Home extends Activity implements LocationListener {
             else settings();
         });
     }
-    void defaultHome(){launchSystem(Settings.ACTION_HOME_SETTINGS);}
+    void defaultHome(){
+        if(Build.VERSION.SDK_INT>=29){
+            android.app.role.RoleManager roles=getSystemService(android.app.role.RoleManager.class);
+            if(roles!=null && roles.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)
+                    && !roles.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)){
+                try{
+                    startActivityForResult(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME),5);
+                    return;
+                }catch(ActivityNotFoundException|SecurityException ignored){}
+            }
+        }
+        launchSystem(Settings.ACTION_HOME_SETTINGS);
+    }
     void launchSystem(String action){
         try{startActivity(new Intent(action));}
         catch(ActivityNotFoundException error){Toast.makeText(this,"Settings unavailable",Toast.LENGTH_SHORT).show();}
@@ -238,6 +265,23 @@ public class Home extends Activity implements LocationListener {
             if(canLaunch(zlink))return zlink;
         }
         List<ResolveInfo> all=installed();
+        // K2501 factory labels take priority over partial matches such as BR-V BT Music.
+        String exact=switch(id){
+            case 2 -> "CarSetting";
+            case 7 -> "BT Music";
+            case 8 -> "Music";
+            case 9 -> "Radio";
+            case 11 -> "EQ";
+            default -> "";
+        };
+        for(ResolveInfo app:all){
+            String pkg=app.activityInfo.packageName;
+            if(id==10 && pkg.equals("com.zjinnova.zlink"))return component(app);
+            if(id==6 && pkg.equals("com.google.android.apps.maps"))return component(app);
+            if(!exact.isEmpty() && !pkg.equals("com.oraik.brv.bt") &&
+                    exact.equalsIgnoreCase(app.loadLabel(getPackageManager()).toString().trim()))
+                return component(app);
+        }
         for(String term:search[id].split("[|]"))for(ResolveInfo app:all){
             String title=app.loadLabel(getPackageManager()).toString().toLowerCase(Locale.ROOT);
             String pkg=app.activityInfo.packageName;

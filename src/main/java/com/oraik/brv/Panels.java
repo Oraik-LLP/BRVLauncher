@@ -150,7 +150,7 @@ final class Panels {
         body.addView(button,space);
     }
     void settings(){
-        open("Launcher settings","BR-V Home 1.0  ·  Beta 0.8",null,430);
+        open("Launcher settings","BR-V Home 1.0  ·  Beta 0.9",null,507);
         LinearLayout items=scroll();
         String[] lighting={"Automatic","Day","Night","VTEC"};
         pair(items,tile(3,"Lighting",lighting[home.prefs.getInt("mode",-1)+1],home::lighting),
@@ -161,6 +161,10 @@ final class Panels {
                 tile(6,"GPS speed",home.prefs.getBoolean("gps",false)?"On":"Off",home::toggleGps));
         pair(items,tile(12,"Mumbai weather",home.temperature()+"  ·  Open-Meteo",home::weatherDetails),
                 tile(13,"Default home app","Choose which launcher opens with Home",home::defaultHome));
+        pair(items,tile(12,"Startup lights","Preview the BR-V headlights",()->{
+            current.dismiss();
+            home.scene.lightUp();
+        }),null);
     }
     void setup(boolean first){
         open(first?"Set up your BR-V":"Head unit apps",
@@ -211,10 +215,25 @@ final class Panels {
         empty.setGravity(Gravity.CENTER);
         body.addView(empty,new LinearLayout.LayoutParams(-1,0,1));
         grid.setEmptyView(empty);
-        List<ResolveInfo> source=home.installed();
-        source.sort(new ResolveInfo.DisplayNameComparator(home.getPackageManager()));
-        AppAdapter adapter=new AppAdapter(source);
+        AppAdapter adapter=new AppAdapter();
         grid.setAdapter(adapter);
+        empty.setText("Loading apps…");
+        Dialog owner=current;
+        new Thread(()->{
+            List<ResolveInfo> apps=home.installed();
+            Map<ResolveInfo,String> labels=new HashMap<>();
+            for(ResolveInfo app:apps){
+                labels.put(app,app.loadLabel(home.getPackageManager()).toString());
+            }
+            apps.sort(Comparator.comparing(labels::get,String.CASE_INSENSITIVE_ORDER));
+            home.runOnUiThread(()->{
+                if(!owner.isShowing() || home.isDestroyed())return;
+                adapter.source=apps;
+                adapter.labels=labels;
+                empty.setText("No matching apps");
+                adapter.filter(query.getText().toString());
+            });
+        },"BRV-apps").start();
         grid.setOnItemClickListener((a,v,i,id)->{
             current.dismiss();
             choose.accept(adapter.getItem(i));
@@ -226,14 +245,15 @@ final class Panels {
         });
     }
     private final class AppAdapter extends BaseAdapter {
-        private final List<ResolveInfo> source;
+        private List<ResolveInfo> source=Collections.emptyList();
+        private Map<ResolveInfo,String> labels=Collections.emptyMap();
         private final List<ResolveInfo> matches=new ArrayList<>();
-        AppAdapter(List<ResolveInfo> source){this.source=source;filter("");}
+
         void filter(String value){
             String needle=value.trim().toLowerCase(Locale.ROOT);
             matches.clear();
             for(ResolveInfo app:source){
-                if(app.loadLabel(home.getPackageManager()).toString().toLowerCase(Locale.ROOT).contains(needle))
+                if(labels.get(app).toLowerCase(Locale.ROOT).contains(needle))
                     matches.add(app);
             }
             notifyDataSetChanged();
@@ -265,7 +285,7 @@ final class Panels {
             }else row=(LinearLayout)recycled;
             ResolveInfo app=getItem(position);
             ((ImageView)row.getChildAt(0)).setImageDrawable(app.loadIcon(home.getPackageManager()));
-            ((TextView)row.getChildAt(1)).setText(app.loadLabel(home.getPackageManager()));
+            ((TextView)row.getChildAt(1)).setText(labels.get(app));
             return row;
         }
     }

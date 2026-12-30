@@ -12,6 +12,7 @@ final class PlaybackWave {
     private long retryAt;
     private long lastSignal;
     private float envelope;
+    private float peak=2;
     PlaybackWave(Home home){this.home=home;}
     boolean enabled(){
         return home.prefs.getBoolean("reactive",false) &&
@@ -20,7 +21,7 @@ final class PlaybackWave {
     boolean hasSignal(){return lastSignal!=0 && SystemClock.uptimeMillis()-lastSignal<1800;}
     String status(){
         if(hasSignal())return "Live playback audio";
-        if(enabled())return "On · animated fallback";
+        if(enabled())return "Waiting for playback audio";
         return "Animated wave";
     }
     float level(){
@@ -33,7 +34,7 @@ final class PlaybackWave {
                 int[] range=Visualizer.getCaptureSizeRange();
                 int size=Math.max(range[0],Math.min(256,range[1]));
                 if(capture.setCaptureSize(size)!=Visualizer.SUCCESS ||
-                        capture.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED)!=Visualizer.SUCCESS ||
+                        capture.setScalingMode(Visualizer.SCALING_MODE_AS_PLAYED)!=Visualizer.SUCCESS ||
                         capture.setEnabled(true)!=Visualizer.SUCCESS){
                     release();
                     return 0;
@@ -49,8 +50,9 @@ final class PlaybackWave {
                     sum+=value*value;
                 }
                 float rms=(float)Math.sqrt((float)sum/samples.length);
-                if(rms>1.2f)lastSignal=now;
-                float level=Math.min(1,rms/56f);
+                if(rms>.25f)lastSignal=now;
+                peak=Math.max(2f,Math.max(rms,peak*.97f));
+                float level=Math.min(1,rms/peak);
                 envelope+=(level-envelope)*(level>envelope?.55f:.26f);
             }else release();
         }catch(RuntimeException error){release();}
@@ -64,6 +66,7 @@ final class PlaybackWave {
         samples=null;
         lastSignal=0;
         envelope=0;
+        peak=2;
     }
     void reset(){release();retryAt=0;}
 }

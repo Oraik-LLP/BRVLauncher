@@ -17,6 +17,41 @@ class Scene extends View {
     final Path carSilhouette=new Path();
     boolean introPlayed;
     float photoOpacity=1;
+    private final Paint lamp=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RadialGradient bloom=new RadialGradient(0,0,1,
+            new int[]{0xffffffff,0xe8f3fcff,0x6082cbff,0x0082cbff},
+            new float[]{0,.13f,.38f,1},Shader.TileMode.CLAMP);
+
+    void lightUp(){
+        if(image==null || !android.animation.ValueAnimator.areAnimatorsEnabled())return;
+        if(intro!=null)intro.cancel();
+        intro=android.animation.ValueAnimator.ofFloat(0,1);
+        intro.setDuration(1150);
+        intro.setInterpolator(new android.view.animation.LinearInterpolator());
+        intro.addUpdateListener(animation->{
+            photoOpacity=animation.getAnimatedFraction();
+            invalidate();
+        });
+        intro.start();
+    }
+
+    private void headlights(Canvas canvas,float left,float top,float width,float height){
+        float phase=(photoOpacity-.22f)/.78f;
+        if(phase<=0 || phase>=1)return;
+        float intensity=Math.min(1,phase*6)*(1-phase*phase);
+        lamp.setShader(bloom);
+        lamp.setAlpha(Math.round(255*intensity));
+        // Projector centers measured on the shared, horizontally cropped studio frames.
+        for(int side=-1;side<=1;side+=2){
+            canvas.save();
+            canvas.translate(left+width*(.5f+side*.225f),top+height*.48f);
+            canvas.scale(height*.135f,height*.135f);
+            canvas.drawCircle(0,0,1,lamp);
+            canvas.scale(2.2f,.095f);
+            canvas.drawCircle(0,0,1,lamp);
+            canvas.restore();
+        }
+    }
     android.animation.ValueAnimator intro;
     final AudioManager audio;
     final Typeface light=Typeface.create("sans-serif-light",Typeface.NORMAL);
@@ -37,15 +72,8 @@ class Scene extends View {
                     photo.setShader(new BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP));
                     if(!introPlayed){
                         introPlayed=true;
-                        if(android.animation.ValueAnimator.areAnimatorsEnabled()){
-                            intro=android.animation.ValueAnimator.ofFloat(0,1);
-                            intro.setDuration(460);
-                            intro.addUpdateListener(animation->{
-                                photoOpacity=(float)animation.getAnimatedValue();
-                                invalidate();
-                            });
-                            intro.start();
-                        }
+                        if(home.hasWindowFocus())lightUp();
+                        else home.pendingIntro=true;
                     }
                     invalidate();
                 });
@@ -86,16 +114,17 @@ class Scene extends View {
             carSilhouette.lineTo(left+.196f*imageWidth,top+.90f*imageHeight);
             carSilhouette.lineTo(left+.196f*imageWidth,top+.35f*imageHeight);
             carSilhouette.close();
-            photo.setAlpha(Math.round(photoOpacity*255));
+            photo.setAlpha(Math.round(255*Math.min(1,.16f+photoOpacity*1.55f)));
             photo.getShader().setLocalMatrix(matrix);
             c.drawRect(0,0,w,h,photo);
+            headlights(c,left,top,imageWidth,imageHeight);
         }
         if(m!=0){
             p.setAlpha(255);p.setShader(fade);
             c.drawRect(0,h*.65f,w,h,p);
             p.setShader(null);
         }
-        if(playing && image!=null){
+        if(playing && image!=null && photoOpacity>=1){
             float level=wave.level();
             boolean reactive=wave.hasSignal();
             c.save();
@@ -104,7 +133,8 @@ class Scene extends View {
             p.setColor(m==2?0xfffa2935:m==1?0xff7dc9ff:0xff456480);
             for(int j=0;j<31;j++){
                 double a=Math.sin(j*.17+t)+.5*Math.cos(j*.38-t*1.8);
-                double peak=reactive ? (2+16*level)*(.63+.37*Math.abs(a)/1.5) : 4+Math.abs(a)*6;
+                double peak=reactive ? 1+17*level*(.76+.24*Math.cos(j*.41)) :
+                        wave.enabled()?0:4+Math.abs(a)*6;
                 int n=(int)(peak*Math.sin(j*.105));
                 for(int k=-n;k<=n;k++){
                     p.setAlpha(Math.max(0,205-10*Math.abs(k)));
@@ -113,7 +143,7 @@ class Scene extends View {
                 }
             }
             c.restore();
-            postInvalidateDelayed(65);
+            postInvalidateDelayed(reactive?40:75);
         }
         p.setColor(ink);p.setTextAlign(Paint.Align.CENTER);
         p.setTypeface(light);p.setTextSize(Math.min(w*.066f,h*.119f));
