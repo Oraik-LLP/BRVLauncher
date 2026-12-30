@@ -150,7 +150,7 @@ final class Panels {
         body.addView(button,space);
     }
     void settings(){
-        open("Launcher settings","BR-V Home 1.0  ·  Beta 0.9",null,507);
+        open("Launcher settings","BR-V Home 1.0  ·  Beta 0.9.2",null,507);
         LinearLayout items=scroll();
         String[] lighting={"Automatic","Day","Night","VTEC"};
         pair(items,tile(3,"Lighting",lighting[home.prefs.getInt("mode",-1)+1],home::lighting),
@@ -158,13 +158,14 @@ final class Panels {
         pair(items,tile(0,"Edit shortcuts","Reassign, hide or restore shortcuts",home::shortcutSettings),
                 tile(2,"Head unit apps","Radio, Bluetooth, navigation and more",()->setup(false)));
         pair(items,tile(1,"Android settings","Open system settings",()->home.launch("3",3)),
-                tile(6,"GPS speed",home.prefs.getBoolean("gps",false)?"On":"Off",home::toggleGps));
+                tile(6,"GPS speed",home.gpsStatus,home::toggleGps));
         pair(items,tile(12,"Mumbai weather",home.temperature()+"  ·  Open-Meteo",home::weatherDetails),
                 tile(13,"Default home app","Choose which launcher opens with Home",home::defaultHome));
         pair(items,tile(12,"Startup lights","Preview the BR-V headlights",()->{
             current.dismiss();
             home.scene.lightUp();
-        }),null);
+        }),tile(8,"Track titles","Allow Android media access",
+                ()->home.launchSystem(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
     }
     void setup(boolean first){
         open(first?"Set up your BR-V":"Head unit apps",

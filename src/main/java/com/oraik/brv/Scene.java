@@ -13,6 +13,8 @@ class Scene extends View {
     final Matrix matrix=new Matrix();
     Bitmap image;
     boolean playing;
+    String track="";
+    final android.text.TextPaint trackPaint=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
     final PlaybackWave wave;
     final Path carSilhouette=new Path();
     boolean introPlayed;
@@ -86,6 +88,7 @@ class Scene extends View {
         time=clock.format(now);day=date.format(now);
         try{playing=audio.isMusicActive();}catch(Exception ignored){playing=false;}
         if(!playing)wave.release();
+        track=home.tracks.current(playing);
         invalidate();
     }
     void stop(){playing=false;wave.reset();if(intro!=null){intro.cancel();photoOpacity=1;}}
@@ -145,6 +148,14 @@ class Scene extends View {
             c.restore();
             postInvalidateDelayed(reactive?40:75);
         }
+        if(!track.isEmpty()){
+            trackPaint.setTextAlign(Paint.Align.CENTER);
+            trackPaint.setTextSize(h*.037f);
+            trackPaint.setColor(ink);
+            String display=android.text.TextUtils.ellipsize("♪  "+track,trackPaint,w*.39f,
+                    android.text.TextUtils.TruncateAt.END).toString();
+            c.drawText(display,w*.5f,h*.746f,trackPaint);
+        }
         p.setColor(ink);p.setTextAlign(Paint.Align.CENTER);
         p.setTypeface(light);p.setTextSize(Math.min(w*.066f,h*.119f));
         c.drawText(time,w*.5f,h*.867f,p);
@@ -154,7 +165,9 @@ class Scene extends View {
         p.setTextSize(Math.min(w*.033f,h*.054f));
         c.drawText(home.speed,w*.335f,h*.835f,p);
         p.setTextSize(h*.031f);
-        c.drawText("km/h",w*.335f,h*.885f,p);
+        String units=home.speed.equals("—")?home.gpsStatus:"km/h";
+        if(p.measureText(units)>w*.104f)p.setTextSize(p.getTextSize()*w*.104f/p.measureText(units));
+        c.drawText(units,w*.335f,h*.885f,p);
         p.setTextSize(Math.min(w*.023f,h*.042f));
         c.drawText(home.temperature(),w*.665f,h*.845f,p);
         p.setColor(m==2?0xffed3440:ink);p.setAlpha(150);
