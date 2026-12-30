@@ -13,3 +13,4 @@ README.md
 *.keystore.lock
 .wrangler/
 node_modules/
+*.apk.idsig
