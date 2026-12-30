@@ -13,12 +13,17 @@ class Scene extends View {
     final Matrix matrix=new Matrix();
     Bitmap image;
     boolean playing;
+    final PlaybackWave wave;
+    final Path carSilhouette=new Path();
+    boolean introPlayed;
+    float photoOpacity=1;
+    android.animation.ValueAnimator intro;
     final AudioManager audio;
     final Typeface light=Typeface.create("sans-serif-light",Typeface.NORMAL);
     final SimpleDateFormat clock=new SimpleDateFormat("HH:mm",Locale.US);
     final SimpleDateFormat date=new SimpleDateFormat("EEE, d MMM",Locale.US);
     String time="",day="";
-    Scene(Home h){super(h);home=h;audio=h.getSystemService(AudioManager.class);}
+    Scene(Home h){super(h);home=h;audio=h.getSystemService(AudioManager.class);wave=new PlaybackWave(h);}
     void load(){
         int mode=home.mode;
         new Thread(()->{
@@ -30,6 +35,18 @@ class Scene extends View {
                     if(mode!=home.mode || b==null || home.isDestroyed())return;
                     image=Bitmap.createBitmap(b,b.getWidth()/10,0,b.getWidth()*8/10,b.getHeight());
                     photo.setShader(new BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP));
+                    if(!introPlayed){
+                        introPlayed=true;
+                        if(android.animation.ValueAnimator.areAnimatorsEnabled()){
+                            intro=android.animation.ValueAnimator.ofFloat(0,1);
+                            intro.setDuration(460);
+                            intro.addUpdateListener(animation->{
+                                photoOpacity=(float)animation.getAnimatedValue();
+                                invalidate();
+                            });
+                            intro.start();
+                        }
+                    }
                     invalidate();
                 });
             }catch(IOException ignored){}
@@ -40,9 +57,12 @@ class Scene extends View {
         clock.setTimeZone(TimeZone.getDefault());date.setTimeZone(TimeZone.getDefault());
         time=clock.format(now);day=date.format(now);
         try{playing=audio.isMusicActive();}catch(Exception ignored){playing=false;}
+        if(!playing)wave.release();
         invalidate();
     }
-    void stop(){playing=false;}
+    void stop(){playing=false;wave.reset();if(intro!=null){intro.cancel();photoOpacity=1;}}
+    void resetCapture(){wave.reset();}
+    String waveStatus(){return wave.status();}
     LinearGradient fade;
     protected void onSizeChanged(int w,int h,int ow,int oh){
         fade=new LinearGradient(0,h*.65f,0,h*.94f,0,0xff000000,Shader.TileMode.CLAMP);
@@ -54,7 +74,19 @@ class Scene extends View {
         if(image!=null){
             float scale=Math.min(.65f*h/image.getHeight(),.54f*w/image.getWidth());
             matrix.setScale(scale,scale);
-            matrix.postTranslate((w-image.getWidth()*scale)/2,.063f*h);
+            float imageWidth=image.getWidth()*scale, imageHeight=image.getHeight()*scale;
+            float left=(w-imageWidth)/2, top=.063f*h;
+            matrix.postTranslate(left,top);
+            // Protect the shared front-view silhouette and a small margin on all three images.
+            carSilhouette.rewind();
+            carSilhouette.moveTo(left+.31f*imageWidth,top+.13f*imageHeight);
+            carSilhouette.lineTo(left+.69f*imageWidth,top+.13f*imageHeight);
+            carSilhouette.lineTo(left+.804f*imageWidth,top+.35f*imageHeight);
+            carSilhouette.lineTo(left+.804f*imageWidth,top+.90f*imageHeight);
+            carSilhouette.lineTo(left+.196f*imageWidth,top+.90f*imageHeight);
+            carSilhouette.lineTo(left+.196f*imageWidth,top+.35f*imageHeight);
+            carSilhouette.close();
+            photo.setAlpha(Math.round(photoOpacity*255));
             photo.getShader().setLocalMatrix(matrix);
             c.drawRect(0,0,w,h,photo);
         }
@@ -63,18 +95,24 @@ class Scene extends View {
             c.drawRect(0,h*.65f,w,h,p);
             p.setShader(null);
         }
-        if(playing){
+        if(playing && image!=null){
+            float level=wave.level();
+            boolean reactive=wave.hasSignal();
+            c.save();
+            c.clipOutPath(carSilhouette);
             double t=SystemClock.uptimeMillis()*.002;
             p.setColor(m==2?0xfffa2935:m==1?0xff7dc9ff:0xff456480);
             for(int j=0;j<31;j++){
                 double a=Math.sin(j*.17+t)+.5*Math.cos(j*.38-t*1.8);
-                int n=(int)((4+Math.abs(a)*6)*Math.sin(j*.105));
+                double peak=reactive ? (2+16*level)*(.63+.37*Math.abs(a)/1.5) : 4+Math.abs(a)*6;
+                int n=(int)(peak*Math.sin(j*.105));
                 for(int k=-n;k<=n;k++){
-                    p.setAlpha(Math.max(0,180-12*Math.abs(k)));
-                    float x=w*(.262f+j*.0042f),y=h*(.415f+k*.009f);
+                    p.setAlpha(Math.max(0,205-10*Math.abs(k)));
+                    float x=w*(.228f+j*.0059f),y=h*(.415f+k*.009f);
                     c.drawCircle(x,y,h*.0029f,p); c.drawCircle(w-x,y,h*.0029f,p);
                 }
             }
+            c.restore();
             postInvalidateDelayed(65);
         }
         p.setColor(ink);p.setTextAlign(Paint.Align.CENTER);

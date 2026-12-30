@@ -15,7 +15,12 @@ class Shortcut extends View {
         super(h);home=h;right=r;
         ComponentName name=ComponentName.unflattenFromString(s);
         if(name==null)type=Integer.parseInt(s);
-        else try{app=h.getPackageManager().getActivityIcon(name);}
+        else try{
+            app=h.getPackageManager().getActivityIcon(name).mutate();
+            ColorMatrix gray=new ColorMatrix();
+            gray.setSaturation(0);
+            app.setColorFilter(new ColorMatrixColorFilter(gray));
+        }
         catch(Exception ignored){type=0;}
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
@@ -67,6 +72,14 @@ class Shortcut extends View {
                 c.drawOval(-15,5,-5,13,p);c.drawOval(3,1,13,9,p);break;
             case 9:c.drawRoundRect(-14,-8,14,12,3,3,p);lines(c,-13,-8,8,-15);
                 c.drawCircle(5,2,5,p);lines(c,-10,0,-5,0);lines(c,-10,5,-5,5);break;
+            case 12:
+                c.drawCircle(0,0,6,p);
+                for(int i=0;i<8;i++){c.drawLine(0,-10,0,-14,p);c.rotate(45);}
+                break;
+            case 13:
+                lines(c,-14,-1,0,-13,14,-1);
+                lines(c,-10,-4,-10,12,-3,12,-3,4,3,4,3,12,10,12,10,-4);
+                break;
             case 10:lines(c,11,-7,11,-12,-16,-12,-16,7,1,7);lines(c,-10,12,0,12);
                 c.drawRoundRect(5,-4,16,14,2,2,p);break;
         }

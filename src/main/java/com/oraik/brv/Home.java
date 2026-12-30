@@ -16,7 +16,8 @@ public class Home extends Activity implements LocationListener {
     SharedPreferences prefs;
     FrameLayout root;
     Scene scene;
-    AlertDialog dialog;
+    Dialog dialog;
+    Panels panels;
     int mode=-1;
     String speed="—";
     long lastFix,attempt;
@@ -33,6 +34,7 @@ public class Home extends Activity implements LocationListener {
         setContentView(root);
         scene=new Scene(this);
         root.addView(scene);
+        panels=new Panels(this);
         scene.setOnLongClickListener(v->{settings();return true;});
         root.addOnLayoutChangeListener((v,l,t,r,bt,ol,ot,or,ob)->{
             if(r-l!=or-ol || bt-t!=ob-ot) root.post(this::layout);
@@ -63,6 +65,10 @@ public class Home extends Activity implements LocationListener {
         layout();
         tick.run();
         gps();
+        root.post(() -> {
+            if(!isFinishing() && !isDestroyed() && !prefs.getBoolean("setupSeen",false) &&
+                    (dialog==null || !dialog.isShowing())) panels.setup(true);
+        });
     }
     protected void onPause(){
         root.removeCallbacks(tick);
@@ -88,6 +94,7 @@ public class Home extends Activity implements LocationListener {
     public void onProviderDisabled(String p){speed="—";}
     public void onRequestPermissionsResult(int id,String[] p,int[] grants){
         super.onRequestPermissionsResult(id,p,grants);
+        if(id==2){scene.resetCapture();settings();return;}
         boolean ok=checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
         prefs.edit().putBoolean("gps",ok).apply();
         if(ok)gps();
@@ -116,42 +123,61 @@ public class Home extends Activity implements LocationListener {
         return age>=0 && age<86400000?(age>=3600000?"~":"")+prefs.getInt("temp",28)+"°C":"~28°C";
     }
     void menu(String title,String[] choices,java.util.function.IntConsumer action){
-        if(dialog!=null)dialog.dismiss();
-        dialog=new AlertDialog.Builder(this).setTitle(title).setItems(choices,(d,i)->action.accept(i)).show();
+        panels.choices(title,choices,action);
     }
-    void settings(){
-        menu("BR-V   /   1.0",new String[]{"Lighting   ·   "+new String[]{"Automatic","Day","Night","VTEC"}[prefs.getInt("mode",-1)+1],
-            "Edit shortcuts","Car settings","Android settings","GPS speed   ·   "+(prefs.getBoolean("gps",false)?"On":"Off"),
-            "Mumbai   "+temperature()+"   ·   Open-Meteo"},i->{
-            switch(i){
-                case 0: menu("Lighting",new String[]{"Automatic   ·   06–18","Day","Night","VTEC"},j->{
-                    prefs.edit().putInt("mode",j-1).apply();
-                    root.removeCallbacks(tick);tick.run();
-                });break;
-                case 1:
-                    String[] list=new String[13];
-                    for(int j=0;j<12;j++)list[j]=(j<6?"Left   ":"Right   ")+((j%6)+1)+"    "+label(j);
-                    list[12]="Restore defaults";
-                    menu("Shortcuts",list,j->{
-                        if(j<12)edit(j);
-                        else{
-                            SharedPreferences.Editor e=prefs.edit();
-                            for(int k=0;k<12;k++)e.remove("slot"+k);
-                            e.apply();layout();
-                        }
-                    });break;
-                case 2: launch(prefs.getString("car","2"),-2);break;
-                case 3: launch("3",3);break;
-                case 4:
-                    if(prefs.getBoolean("gps",false)){
-                        prefs.edit().putBoolean("gps",false).apply();
-                        stopGps();
-                    }else requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,android.Manifest.permission.ACCESS_COARSE_LOCATION},1);
-                    break;
-                case 5: menu("Mumbai weather",new String[]{"Open-Meteo.com   ·   CC BY 4.0","~ means cached or estimated","Offline default   ·   28°C"},j->{
-                    if(j==0)try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://open-meteo.com/")));}catch(Exception ignored){}
-                });
-            }
+    void settings(){panels.settings();}
+    void lighting(){
+        menu("Lighting",new String[]{"Automatic · 06–18","Day","Night","VTEC"},choice->{
+            prefs.edit().putInt("mode",choice-1).apply();
+            root.removeCallbacks(tick);
+            tick.run();
+            settings();
+        });
+    }
+    void shortcutSettings(){
+        String[] list=new String[13];
+        for(int i=0;i<12;i++)list[i]=(i<6?"Left ":"Right ")+((i%6)+1)+"    "+label(i);
+        list[12]="Restore defaults";
+        menu("Shortcuts",list,index->{
+            if(index<12){edit(index);return;}
+            SharedPreferences.Editor reset=prefs.edit();
+            for(int i=0;i<12;i++)reset.remove("slot"+i);
+            reset.apply();
+            layout();
+            settings();
+        });
+    }
+    void toggleGps(){
+        if(prefs.getBoolean("gps",false)){
+            prefs.edit().putBoolean("gps",false).apply();
+            stopGps();
+            settings();
+        }else requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION},1);
+    }
+    void waveSettings(){
+        menu("Sound-reactive wave",new String[]{
+            "Use playback audio when available","Use animated wave",
+            "Playback capture needs Android audio permission"
+        },choice->{
+            if(choice==2){settings();return;}
+            prefs.edit().putBoolean("reactive",choice==0).apply();
+            scene.resetCapture();
+            if(choice==0 && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},2);
+            else settings();
+        });
+    }
+    void defaultHome(){launchSystem(Settings.ACTION_HOME_SETTINGS);}
+    void launchSystem(String action){
+        try{startActivity(new Intent(action));}
+        catch(ActivityNotFoundException error){Toast.makeText(this,"Settings unavailable",Toast.LENGTH_SHORT).show();}
+    }
+    void weatherDetails(){
+        menu("Mumbai weather",new String[]{"Open-Meteo.com · CC BY 4.0",
+                "~ means cached or estimated","Offline default · 28°C"},choice->{
+            if(choice==0)try{startActivity(new Intent(Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://open-meteo.com/")));}catch(ActivityNotFoundException ignored){}
         });
     }
     String slot(int i){return prefs.getString("slot"+i,""+i);}
@@ -180,43 +206,72 @@ public class Home extends Activity implements LocationListener {
         return all;
     }
     void apps(int assign){
-        List<ResolveInfo> all=installed();
-        all.sort(new ResolveInfo.DisplayNameComparator(getPackageManager()));
-        String[] labels=new String[all.size()];
-        for(int i=0;i<labels.length;i++)labels[i]=all.get(i).loadLabel(getPackageManager()).toString();
-        menu(assign<0?"All apps":"Assign shortcut",labels,i->{
-            String s=component(all.get(i)).flattenToString();
-            if(assign==-2) prefs.edit().putString("car",s).apply();
-            else if(assign<0) launch(s,-1);
-            else save(assign,s);
-        });
+        panels.apps(assign<0?"All apps":"Assign shortcut",info->{
+            String value=component(info).flattenToString();
+            if(assign<0)launch(value,-1);
+            else save(assign,value);
+        },null);
     }
-    void launch(String s,int index){
+    void configureStock(int id,boolean first){
+        if(first && dialog!=null)dialog.setOnDismissListener(null);
+        panels.apps("Choose "+names[id],info->{
+            prefs.edit().putString("stock"+id,component(info).flattenToString()).apply();
+            panels.setup(first);
+        },()->panels.setup(first));
+    }
+    boolean canLaunch(ComponentName target){
+        if(target==null)return false;
         try{
-            ComponentName cn=ComponentName.unflattenFromString(s);
-            if(cn==null){
-                int n=Integer.parseInt(s);
-                if(n==2 && index>=0 && prefs.contains("car")){launch(prefs.getString("car","2"),-2);return;}
-                if(n==0){apps(-1);return;}
-                if(n==1){settings();return;}
-                if(n==3){startActivity(new Intent(Settings.ACTION_SETTINGS));return;}
-                List<ResolveInfo> all=installed();
-                outer:for(String term:search[n].split("[|]"))for(ResolveInfo a:all){
-                    String title=a.loadLabel(getPackageManager()).toString().toLowerCase(Locale.ROOT);
-                    String pkg=a.activityInfo.packageName;
-                    if((n==8 || n==7) && pkg.equals("com.oraik.brv.bt"))continue;
-                    if(n==8 && (title.contains("bluetooth")||title.contains("bt music")))continue;
-                    if(term.equals("^eq$")?title.equals("eq"):title.contains(term)||pkg.contains(term)){
-                        cn=component(a);break outer;
-                    }
-                }
-                if(cn==null && n==11){startActivity(new Intent(Settings.ACTION_SOUND_SETTINGS));return;}
-                if(cn==null)throw new ActivityNotFoundException();
+            ActivityInfo info=getPackageManager().getActivityInfo(target,0);
+            return info.enabled && info.exported;
+        }catch(PackageManager.NameNotFoundException ignored){return false;}
+    }
+    boolean stockAction(int id){
+        return id==2 || id==6 || id==7 || id==8 || id==9 || id==10;
+    }
+    ComponentName stockTarget(int id){
+        String value=prefs.getString("stock"+id,id==2?prefs.getString("car",""):"");
+        ComponentName saved=ComponentName.unflattenFromString(value);
+        if(canLaunch(saved))return saved;
+        if(id==4 || id==5){
+            ComponentName zlink=ComponentName.unflattenFromString(prefs.getString("stock10",""));
+            if(canLaunch(zlink))return zlink;
+        }
+        List<ResolveInfo> all=installed();
+        for(String term:search[id].split("[|]"))for(ResolveInfo app:all){
+            String title=app.loadLabel(getPackageManager()).toString().toLowerCase(Locale.ROOT);
+            String pkg=app.activityInfo.packageName;
+            if((id==7 || id==8) && pkg.equals("com.oraik.brv.bt"))continue;
+            if(id==8 && (title.contains("bluetooth")||title.contains("bt music")))continue;
+            if(term.equals("^eq$")?title.equals("eq"):title.contains(term)||pkg.contains(term))
+                return component(app);
+        }
+        return null;
+    }
+    String stockLabel(int id){
+        ComponentName target=stockTarget(id);
+        if(target==null)return "Choose an app";
+        try{return getPackageManager().getActivityInfo(target,0).loadLabel(getPackageManager()).toString();}
+        catch(PackageManager.NameNotFoundException ignored){return "Choose an app";}
+    }
+    void launch(String value,int index){
+        int action=-1;
+        try{
+            ComponentName target=ComponentName.unflattenFromString(value);
+            if(target==null){
+                action=Integer.parseInt(value);
+                if(action==0){apps(-1);return;}
+                if(action==1){settings();return;}
+                if(action==3){launchSystem(Settings.ACTION_SETTINGS);return;}
+                target=stockTarget(action);
+                if(target==null && action==11){launchSystem(Settings.ACTION_SOUND_SETTINGS);return;}
+                if(target==null)throw new ActivityNotFoundException();
             }
-            startActivity(Intent.makeMainActivity(cn));
-        }catch(Exception e){
+            startActivity(Intent.makeMainActivity(target));
+        }catch(ActivityNotFoundException|SecurityException error){
             Toast.makeText(this,"App unavailable. Choose an installed app.",Toast.LENGTH_SHORT).show();
-            if(index!=-1)apps(s.equals("2")?-2:index);
+            if(stockAction(action))configureStock(action,false);
+            else if(index>=0)apps(index);
         }
     }
     void layout(){
